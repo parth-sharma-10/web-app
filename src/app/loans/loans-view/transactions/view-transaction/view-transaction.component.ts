@@ -67,6 +67,10 @@ import {
   buildReversalDialogConfig,
   REOPEN_LOAN_WARNING_KEY
 } from '../../loan-transaction-reversal.helper';
+import { of } from 'rxjs';
+import { HttpContext } from '@angular/common/http';
+import { HANDLE_HTTP_ERROR_LOCALLY } from 'app/core/http/error-handler.interceptor';
+import { catchError, map, startWith, switchMap } from 'rxjs/operators';
 
 /** Custom Dialogs */
 
@@ -162,6 +166,8 @@ export class ViewTransactionComponent extends LoanAccountActionsBaseComponent im
   loanScheduleType: { code?: string } | null = null;
 
   paymentTypeOptions: {}[] = [];
+  /** Notes recorded against the transaction on screen. */
+  transactionNotes: { id: number; note: string }[] = [];
   transactionRelations = new MatTableDataSource();
   /** Columns to be displayed in Transaction Relations table. */
   displayedColumns: string[] = [
@@ -285,6 +291,28 @@ export class ViewTransactionComponent extends LoanAccountActionsBaseComponent im
   }
 
   ngOnInit(): void {
+    // The loan notes endpoint also returns the notes entered on each transaction.
+    this.route.data
+      .pipe(
+        switchMap(({ loansAccountTransaction }) => {
+          if (!this.loanProductService.isLoanProduct) {
+            return of([]);
+          }
+          // The note is optional, so a user who may not read notes gets no error toast.
+          const context = new HttpContext().set(HANDLE_HTTP_ERROR_LOCALLY, true);
+          return this.loansService.getLoanNotes(this.loanId, context).pipe(
+            map((notes: any[]) => notes.filter((note) => note.loanTransactionId === loansAccountTransaction.id)),
+            catchError(() => of([])),
+            // Clears the previous transaction's notes while the next ones load.
+            startWith([])
+          );
+        }),
+        takeUntilDestroyed(this.destroyRef)
+      )
+      .subscribe((notes) => {
+        this.transactionNotes = notes;
+        this.cdr.markForCheck();
+      });
     if (this.allowChargeback) {
       this.organizationService
         .getPaymentTypesWithCode()
